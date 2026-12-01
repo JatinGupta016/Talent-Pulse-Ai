@@ -5,6 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>TalentPulse AI | HR Analytics</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: { extend: {
+                keyframes: { loadbar: { '0%': { transform: 'translateX(-100%)' }, '100%': { transform: 'translateX(200%)' } } },
+                animation: { loadbar: 'loadbar 1.2s ease-in-out infinite' }
+            } }
+        };
+    </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen font-sans">
@@ -109,14 +117,28 @@
                     <div id="placeholder" class="text-center py-20 text-slate-500">
                         Submit employee data on the left to generate real-time AI risk analysis and download an official report.
                     </div>
+
+                    <!-- Loading state shown while the backend is processing -->
+                    <div id="loadingState" class="hidden text-center py-16" role="status" aria-live="polite">
+                        <div class="relative mx-auto w-20 h-20">
+                            <div class="absolute inset-0 rounded-full border-4 border-slate-700"></div>
+                            <div class="absolute inset-0 rounded-full border-4 border-transparent border-t-indigo-400 animate-spin"></div>
+                            <div class="absolute inset-3 rounded-full bg-indigo-500/20 animate-pulse"></div>
+                        </div>
+                        <p id="loadingMessage" class="mt-6 text-sm font-semibold text-indigo-300 transition-opacity duration-300">Analyzing employee profile...</p>
+                        <div class="mx-auto mt-4 h-1.5 w-48 overflow-hidden rounded-full bg-slate-700">
+                            <div class="h-full w-1/2 rounded-full bg-indigo-500 animate-loadbar"></div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
     </div>
 
     <!-- PDF CERTIFICATE TEMPLATE -->
-    <!-- Kept completely hidden on the main page via Tailwind's 'hidden' class -->
-    <div id="pdfCaptureWrapper" class="hidden" style="width: 800px; background-color: #ffffff; color: #0f172a; font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;">
+    <!-- Parked off-screen but still rendered, so html2pdf can measure its width (display:none / detached nodes give a blank PDF) -->
+    <div id="pdfOffscreen" aria-hidden="true" style="position: absolute; left: -10000px; top: 0; width: 800px; pointer-events: none;">
+    <div id="pdfCaptureWrapper" style="width: 800px; background-color: #ffffff; color: #0f172a; font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;">
         <div style="border: 10px solid #1e293b; padding: 30px; border-radius: 8px; background: #ffffff;">
             <div style="border: 2px solid #cbd5e1; padding: 25px; border-radius: 6px; position: relative;">
                 
@@ -172,6 +194,7 @@
             </div>
         </div>
     </div>
+    </div>
 
     <script>
         document.getElementById('predictionForm').addEventListener('submit', async (e) => {
@@ -195,6 +218,42 @@
                 work_life_balance: wlb
             };
 
+            const submitBtn = e.target.querySelector('button[type="submit"]');
+            const placeholder = document.getElementById('placeholder');
+            const resultsContainer = document.getElementById('resultsContainer');
+            const downloadBtn = document.getElementById('downloadBtn');
+            const loadingState = document.getElementById('loadingState');
+            const loadingMessage = document.getElementById('loadingMessage');
+
+            // Remember what was on screen so it can be restored if the request fails
+            const hadResults = !resultsContainer.classList.contains('hidden');
+
+            // Start loading animation
+            submitBtn.disabled = true;
+            submitBtn.classList.add('opacity-70', 'cursor-not-allowed');
+            submitBtn.innerHTML = '<span class="inline-flex items-center justify-center gap-2"><svg class="animate-spin h-5 w-5 text-white" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>Analyzing...</span>';
+            placeholder.classList.add('hidden');
+            resultsContainer.classList.add('hidden');
+            downloadBtn.classList.add('hidden');
+            loadingState.classList.remove('hidden');
+
+            const messages = [
+                'Analyzing employee profile...',
+                'Evaluating risk factors...',
+                'Calculating attrition probability...',
+                'Building retention action plan...'
+            ];
+            let msgIndex = 0;
+            loadingMessage.innerText = messages[0];
+            const msgTimer = setInterval(() => {
+                msgIndex = (msgIndex + 1) % messages.length;
+                loadingMessage.innerText = messages[msgIndex];
+            }, 900);
+
+            // Keep the animation on screen for at least 700ms so fast responses don't flicker
+            const minDelay = new Promise(resolve => setTimeout(resolve, 700));
+            let succeeded = false;
+
             try {
                 const res = await fetch('/api/predict', {
                     method: 'POST',
@@ -202,12 +261,17 @@
                     body: JSON.stringify(payload)
                 });
 
+                if (!res.ok) {
+                    throw new Error('Server returned ' + res.status);
+                }
                 const data = await res.json();
+                await minDelay;
+                succeeded = true;
 
                 // UI Visibility Updates
-                document.getElementById('placeholder').classList.add('hidden');
-                document.getElementById('resultsContainer').classList.remove('hidden');
-                document.getElementById('downloadBtn').classList.remove('hidden');
+                placeholder.classList.add('hidden');
+                resultsContainer.classList.remove('hidden');
+                downloadBtn.classList.remove('hidden');
 
                 // Metric Card Updates
                 document.getElementById('probabilityText').innerText = data.probability_percent + '%';
@@ -224,14 +288,18 @@
                 const driversList = document.getElementById('driversList');
                 driversList.innerHTML = '';
                 data.key_risk_drivers.forEach(driver => {
-                    driversList.innerHTML += `<li>${driver}</li>`;
+                    const li = document.createElement('li');
+                    li.textContent = driver;
+                    driversList.appendChild(li);
                 });
 
                 // Populate AI Actions
                 const actionsList = document.getElementById('actionsList');
                 actionsList.innerHTML = '';
                 data.recommended_actions.forEach(action => {
-                    actionsList.innerHTML += `<li>${action}</li>`;
+                    const li = document.createElement('li');
+                    li.textContent = action;
+                    actionsList.appendChild(li);
                 });
 
                 // Populate All PDF Certificate Fields
@@ -250,33 +318,52 @@
                 document.getElementById('pdfDate').innerText = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
             } catch (err) {
-                alert('Error connecting to predictive engine.');
+                console.error(err);
+                alert('Error connecting to predictive engine. Please check your inputs and try again.');
+            } finally {
+                // Stop loading animation and restore the button
+                clearInterval(msgTimer);
+                loadingState.classList.add('hidden');
+                if (!succeeded) {
+                    // Put back whatever was visible before the failed request
+                    if (hadResults) {
+                        resultsContainer.classList.remove('hidden');
+                        downloadBtn.classList.remove('hidden');
+                    } else {
+                        placeholder.classList.remove('hidden');
+                    }
+                }
+                submitBtn.disabled = false;
+                submitBtn.classList.remove('opacity-70', 'cursor-not-allowed');
+                submitBtn.innerText = 'Analyze Attrition Risk';
             }
         });
 
-        // The Bulletproof Clone Node Method for PDF Generation
+        // PDF generation. The template lives in the DOM (off-screen) so html2pdf can measure it.
+        // A detached clone has clientWidth = 0, which made the old version produce a blank PDF.
         function downloadPDF() {
-            // 1. Grab the hidden template container
-            const originalElement = document.getElementById('pdfCaptureWrapper');
-            
-            // 2. Clone it perfectly in memory
-            const clonedElement = originalElement.cloneNode(true);
-            
-            // 3. Remove the 'hidden' class from the clone so the PDF engine can see the content
-            clonedElement.classList.remove('hidden');
-            clonedElement.style.display = 'block';
-            
-            // 4. Configure PDF output
+            const element = document.getElementById('pdfCaptureWrapper');
+            const btn = document.getElementById('downloadBtn');
+
+            // html2canvas captures from the scroll position; reset it so nothing is cut off
+            window.scrollTo(0, 0);
+
             const opt = {
                 margin:       0.3,
                 filename:     'TalentPulse_Attrition_Evaluation.pdf',
-                image:        { type: 'jpeg', quality: 1 },
-                html2canvas:  { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-                jsPDF:        { unit: 'in', format: 'a4', orientation: 'portrait' }
+                image:        { type: 'jpeg', quality: 0.98 },
+                html2canvas:  { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0, windowWidth: 1200 },
+                jsPDF:        { unit: 'in', format: 'a4', orientation: 'portrait' },
+                pagebreak:    { mode: ['avoid-all'] }
             };
 
-            // 5. Generate PDF strictly from the memory clone (bypasses browser display restrictions)
-            html2pdf().set(opt).from(clonedElement).save();
+            btn.disabled = true;
+            html2pdf().set(opt).from(element).save()
+                .catch(err => {
+                    console.error(err);
+                    alert('Could not generate the PDF. Please try again.');
+                })
+                .finally(() => { btn.disabled = false; });
         }
     </script>
 </body>
